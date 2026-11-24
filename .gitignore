@@ -1,0 +1,10 @@
+# data, written stores and the SkipZFP checkout are large or rebuilt
+/data
+/stores
+ext/
+# logs hold local paths; intermediate arrays are rebuilt by the scripts
+*.log
+*.npy
+*.npz
+__pycache__/
+.ruff_cache/
