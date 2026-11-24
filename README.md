@@ -36,7 +36,9 @@ on this day it correlates 0.96 with the truth.</sub>
   (null 0.04).
 - **Merging hides the data, not the query.** An observer who sees only how many bytes
   and responses each query gets, such as an eavesdropper on TLS, recovers the threshold
-  to a median 1.0 K at 256 KB (guessing last year's median: 4.4 K).
+  to a median 1.0 K at 256 KB (guessing last year's median: 4.4 K). Padding the sizes to
+  a public ladder still leaves it within about 3 K; only giving every query the same
+  size, which reads the whole array, hides it.
 - **Whole-object reads hide only what is inside an object.** Over a summer stored as 544
   tiles, the query x > 38 °C reads 93 tiles, 91 of which do reach 38 °C.
 - **Encrypted Parquet leaks the same way.** pyarrow and DuckDB, with Parquet modular
@@ -253,6 +255,41 @@ At 256 KB the threshold is within about 1 K in both months, so merging does not 
 what the client asked. Whole-object reads hide it here because every query reads all 11
 objects and so has the same size.
 
+### Padding the sizes
+
+The client can pad every query before sending it (`pad.py`): bytes up to the next rung
+of a public geometric ladder with ratio r, by reading extra bytes it then discards, and
+requests up to the next rung by splitting reads; or every query to the same size, the
+whole array and the most requests any threshold needs on last year's field. The
+attacker knows the ladder and pads its calibration the same way, so a query reveals at
+most log2 of the number of rungs in bits. Ties are split by the median of the tied
+thresholds. The padding is simulated on SkipZFP's planned reads; with no padding,
+`pad.py` reproduces the numbers above exactly. 100 queries, 3 seeds:
+
+| Reads | Padding | Rungs | Median error (K) | MB per query | Requests per query |
+|---|---|---|---|---|---|
+| July, merged within 256 KB | none | 335 | 1.04 | 20.2 | 12 |
+| | ladder ×1.25 | 11 | 2.69 | 21.8 | 14 |
+| | ladder ×2 | 4 | 3.12 | 22.2 | 17 |
+| | same size for all | 1 | 4.39 (null 4.39) | 23.1 | 26 |
+| Summer as 544 tiles, merged within 256 KB | none | 399 | 1.06 | 48.4 | 459 |
+| | ladder ×1.25 | 22 | 1.13 | 55.5 | 511 |
+| | ladder ×2 | 7 | 2.24 | 61.9 | 631 |
+| | same size for all | 1 | 4.53 (null 4.53) | 71.3 | 528 |
+| Summer as 544 tiles, whole objects | none | 151 | 2.21 | 60.2 | 459 |
+| | ladder ×2 | 3 | 2.63 | 67.8 | 631 |
+| | same size for all | 1 | 4.53 (null 4.53) | 71.3 | 528 |
+
+A ladder does not hide the threshold. Even a ratio of 2, which leaves 3 to 7 sizes (at
+most 1.6–2.8 bits per query), still gives it away to 2.2–3.1 K. Only giving every query
+the same size reaches the null, and that size is the whole array: 14% more bytes than
+256 KB merging for July and 47% more for the summer tiles, a full scan in bytes. For one
+month, whole-object reads already give every query the same size, with 11 requests
+instead of 26. January behaves like July (at 256 KB: 0.94 K unpadded, 3.09 K at ×2,
+4.71 K with the same size, the null). The finer ladders do not order neatly: on whole
+tiles a ratio of 1.1 gives 1.53 K against 2.21 K unpadded, so a little padding can even
+help this attacker.
+
 ### Defenses
 
 Each defense against its best attack, 100 queries, mean of 2 seeds. The merge gaps are
@@ -321,8 +358,10 @@ of the field is also among the fastest settings.
   `merge_gap_blocks` allows 256 KB of unneeded bytes at the rate being read, which is
   4000 blocks at the paper's 8 bits per value. Do not set `merge_gap_blocks=0` when the
   store is not trusted.
-- Treat the thresholds as visible to anyone who sees response sizes. Merging does not
-  hide them; here only reading every object did.
+- Treat the thresholds as visible to anyone who sees response sizes. Neither merging nor
+  padding to a ladder of sizes hides them. Making every query read the same amount does,
+  at the cost of a full scan in bytes; for one month, whole-object reads do this with
+  the fewest requests.
 - When the residue at 256 KB matters, a coarse zone map with 5 buckets removes it at
   about 4× the decoding, without changing the reader. Whole-object reads also hide the
   field inside each object, but with many small objects, which objects a query reads
@@ -347,6 +386,8 @@ of the field is also among the fastest settings.
   read frequency and dropping isolated reads. The boundary attack's smoothing width was
   chosen among σ = 1, 2 and 4; at 256 KB in July they give F1 0.12, 0.16 and 0.16.
 - Response sizes were used only by the weaker observer, and timing not at all.
+- Padding is simulated on the planned reads: its cost in time, and what the extra reads
+  show the store, were not measured.
 
 ## Related work
 
@@ -379,6 +420,7 @@ are large and not in the repository; the scripts rebuild them.
 | Aggregate queries | `python agg.py validate && python agg.py run results3/agg_t2m_07.jsonl` | `results3/agg_t2m_07.jsonl` |
 | Fixed alert levels | `python workload.py results3/workload.jsonl` | `results3/workload.jsonl` |
 | Only sizes | `python volume.py results3/volume.jsonl` and `--var t2m_01` | `results3/volume.jsonl` |
+| Padding the sizes | `python pad.py results3/pad.jsonl` | `results3/pad.jsonl` |
 | Orientation without auxiliary data | `python noaux.py results3/noaux.jsonl` | `results3/noaux.jsonl` |
 | Many objects | `python summer.py results3/summer.jsonl` and `python summer.py results3/summer_tiles.jsonl --chunk 64,32,64` | `results3/summer*.jsonl` |
 | Encrypted Parquet | `python pq_leak.py WORK results3/pq_t2m_07.jsonl --seeds 3` and `python duck_leak.py WORK results3/duck_t2m_07.jsonl` | `results3/pq_t2m_07.jsonl`, `results3/duck_t2m_07.jsonl` |
