@@ -8,8 +8,9 @@ Every defense rewrites the set of blocks a query reads (from SkipZFP's planner):
   chunk       read the whole object if any of its blocks is MAYBE
   dummy r     also read a fraction r of all blocks, chosen at random per query
   batch k     run k queries together, so the store sees only the union of their reads
-  full        read everything (a full scan; nothing leaks)
-Cost is payload MB and range requests per query after merging adjacent blocks.
+  full        read every payload block in the model
+Cost is payload MB and range requests per query. Batch costs are divided by the
+number of queries in the complete batches used for scoring.
 
 Attacks: "base" is leak.attack; "denoise" first drops read blocks with no read
 neighbour (random dummy reads are isolated, real level sets are not); "ends" keeps
@@ -42,6 +43,20 @@ def runs(chunk: np.ndarray, pos: np.ndarray, gap: int) -> tuple[np.ndarray, np.n
     starts = np.r_[0, np.flatnonzero(brk) + 1]
     ends = np.r_[starts[1:] - 1, len(p) - 1]
     return c[starts], p[starts], p[ends]
+
+
+def batch_reads(plans, size: int, blocks_per_chunk: int):
+    """Return merged ranges for each complete batch's union of payload blocks."""
+    batches = []
+    for start in range(0, len(plans) - size + 1, size):
+        # Number blocks across chunks so the union removes duplicates only within a chunk.
+        ids = np.concatenate([
+            np.asarray(chunk, dtype=np.int64) * blocks_per_chunk + pos
+            for chunk, pos in plans[start:start + size]
+        ])
+        chunk, pos = np.divmod(np.unique(ids), blocks_per_chunk)
+        batches.append(runs(chunk, pos, 0))
+    return batches
 
 
 def to_grid(chunk, first, last, coords, shape, ends_only=False):
@@ -120,28 +135,39 @@ def main() -> None:
         plans = [p.maybe(*p.gt(float(t))) for t in T]
         for name, param in defenses:
             gap = param if name == "merge" else 0
-            R = np.zeros((len(T), *shape), bool)
-            E = np.zeros((len(T), *shape), bool)
+            queries_per_batch = int(param) if name == "batch" else 1
+            if name == "batch":
+                reads = batch_reads(plans, queries_per_batch, p.lt.blocks_per_chunk)
+            else:
+                drng = np.random.default_rng(1000 + seed)
+                reads = (
+                    runs(*defend(name, param, np.asarray(c, np.int64), np.asarray(b, np.int64), p, drng, coords), gap)
+                    for c, b in plans
+                )
+            R = np.zeros((len(plans) // queries_per_batch, *shape), bool)
+            E = np.zeros_like(R) if name == "merge" else None
             mb, req = [], []
-            drng = np.random.default_rng(1000 + seed)
-            for i, (c, b) in enumerate(plans):
-                c2, b2 = defend(name, param, np.asarray(c, np.int64), np.asarray(b, np.int64), p, drng, coords)
-                rc, rf, rl = runs(c2, b2, gap)
-                mb.append(float((rl - rf + 1).sum() * 64 / 1e6))
+            for i, (rc, rf, rl) in enumerate(reads):
+                mb.append(float((rl - rf + 1).sum() * p.block_size / 1e6))
                 req.append(len(rc))
                 R[i] = to_grid(rc, rf, rl, coords, shape)
-                if name == "merge":
+                if E is not None:
                     E[i] = to_grid(rc, rf, rl, coords, shape, ends_only=True)
             for n in nqs:
-                Rn = R[:n]
-                if name == "batch":
-                    k = int(param)
-                    Rn = Rn[: n // k * k].reshape(n // k, k, *shape).any(1)
+                # Keep the cost and read sets on the same set of complete batches.
+                observations = n // queries_per_batch
+                if observations < 2:
+                    print(f"skip {name} {param} n={n}: fewer than two complete observations", flush=True)
+                    continue
+                logical_queries = observations * queries_per_batch
+                Rn = R[:observations]
+                mb_per_query = sum(mb[:observations]) / logical_queries
+                requests_per_query = sum(req[:observations]) / logical_queries
                 attacks = {"base": Rn}
                 if name == "dummy":
                     attacks["denoise"] = denoise(Rn)
-                if name == "merge":
-                    attacks["ends"] = E[:n]
+                if E is not None:
+                    attacks["ends"] = E[:observations]
                 for an, X in attacks.items():
                     if X.any(0).all() and X.all():
                         sc = scores(f.clim, f)  # nothing to rank: every query read everything
@@ -149,12 +175,13 @@ def main() -> None:
                         est, _ = attack(X, f)
                         sc = scores(est, f)
                     row = dict(var=args.var, order=args.order, seed=seed, defense=name, param=param,
-                               queries=n, attack=an, mb_per_query=float(np.mean(mb[:n])),
-                               requests_per_query=float(np.mean(req[:n])), **sc)
+                               queries=n, logical_queries=logical_queries, observations=observations,
+                               cost_model="batch_union" if name == "batch" else "per_query", attack=an,
+                               mb_per_query=mb_per_query, requests_per_query=requests_per_query, **sc)
                     out.write(json.dumps(row) + "\n")
                     out.flush()
                     print(f"seed {seed} {name} {param} n={n} {an}: rmse {sc['rmse']:.2f} acc {sc['acc']:.3f} "
-                          f"hot_f1 {sc['hot_f1']:.3f} | {np.mean(mb[:n]):.2f} MB {np.mean(req[:n]):.0f} req", flush=True)
+                          f"hot_f1 {sc['hot_f1']:.3f} | {mb_per_query:.2f} MB {requests_per_query:.0f} req", flush=True)
 
 
 if __name__ == "__main__":

@@ -110,8 +110,8 @@ NUDGE = {"whole sub-chunk": (5, 4), "batches of 4": (5, -13), "batches of 16": (
 def fig_tradeoff(n=100):
     """Each defense against the best attack run on it, per seed, then the mean over seeds.
 
-    The merge gaps also count the boundary attack (results3, 3 seeds), the strongest one
-    found on merged reads; the other defenses have 2 seeds."""
+    The merge gaps include the boundary attack (3 seeds), and other defenses have
+    2 seeds. Batching is plotted only when union-based costs are available."""
     rs = [r for r in rows("defense_t2m_07.jsonl") if r["queries"] == n]
     ex = [r for r in rows("extra_t2m_07.jsonl") if r["queries"] == n] if os.path.exists(f"{R}/extra_t2m_07.jsonl") else []
     bd = []
@@ -120,6 +120,9 @@ def fig_tradeoff(n=100):
               if r["queries"] == n and r["attack"] in LATER_ATTACKS and isinstance(r["gap"], int) and r["gap"] > 0]
     costs = collections.defaultdict(list)
     for r in rs:
+        # Archived batch rows measured individual plans before taking the union.
+        if r["defense"] == "batch" and r.get("cost_model") != "batch_union":
+            continue
         costs[(r["defense"], r["param"])].append((r["mb_per_query"], r["requests_per_query"]))
     cost = {k: np.mean(v, axis=0) for k, v in costs.items()}
     best = collections.defaultdict(lambda: collections.defaultdict(float))
