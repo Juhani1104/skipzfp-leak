@@ -20,10 +20,12 @@ ties     object and row-group "hottest 5%" F1 counts reads per object; many
          Here: the expected F1 over 500 random tie-breaks, and its range.
 """
 
+import argparse
 import asyncio
 import os
 import shutil
 import sys
+import tempfile
 
 import numpy as np
 import zarr
@@ -116,37 +118,40 @@ def check_coords():
 
 
 def check_bucket():
+    """Compare coarsened counts against the original store through the real reader."""
     print("== bucketed zone map in a real store, real reader")
     store, a, chunk, grid = load("july")
     aux = np.load(f"{HERE}/data/aux_2022_07.npy").astype("float32")
     span = float(aux.max() - aux.min())
     g0, g1 = float(np.float32(aux.min() - 0.2 * span)), float(np.float32(aux.max() + 0.2 * span))
     p = Planner(store)
+    os.makedirs(SCRATCH, exist_ok=True)
     for B in (5, 51):
-        dst = f"{SCRATCH}/bucket_store_B{B}"
-        shutil.rmtree(dst, ignore_errors=True)
-        shutil.copytree(store, dst)
-        coarse = coarsen(p.meta, p.lt.meta_size, p.lt.blocks_per_unit, g0, g1, B)
-        meta_file = f"{dst}/t2m_meta/c/0/0/0/0"
-        raw = np.fromfile(meta_file, np.uint8)
-        assert raw.size == coarse.size, (raw.size, coarse.size)
-        assert (raw == p.meta).all(), "plan_meta is not the stored map for a one-layer store"
-        coarse.tofile(meta_file)
-        q = Planner(dst)
-        mem = Planner(store)
-        mem.meta = coarse
-        for qq in (0.05, 0.5, 0.95, 0.999):
-            t = float(np.quantile(a, qq))
-            got, r = real_reads(dst, t, 0, grid)
-            _, r0 = real_reads(store, t, 0, grid)
-            w = mem.reads(*mem.gt(t), 0)
-            w = w[np.lexsort((w[:, 1], w[:, 0]))]
-            same = got.shape == w.shape and (got == w).all()
-            print(f"B {B} q{qq}: count coarse {r.count} = original {r0.count}: {r.count == r0.count}; reads = "
-                  f"in-memory planner {same}; MB {r.payload_bytes_read / 1e6:.1f} vs {r0.payload_bytes_read / 1e6:.1f}",
-                  flush=True)
-            assert r.count == r0.count and same
-            assert (q.reads(*q.gt(t), 0) == mem.reads(*mem.gt(t), 0)).all()
+        # Rewrite only a private copy, even when checks share one scratch root.
+        with tempfile.TemporaryDirectory(prefix=f"bucket_B{B}-", dir=SCRATCH) as scratch:
+            dst = f"{scratch}/store"
+            shutil.copytree(store, dst)
+            coarse = coarsen(p.meta, p.lt.meta_size, p.lt.blocks_per_unit, g0, g1, B)
+            meta_file = f"{dst}/t2m_meta/c/0/0/0/0"
+            raw = np.fromfile(meta_file, np.uint8)
+            assert raw.size == coarse.size, (raw.size, coarse.size)
+            assert (raw == p.meta).all(), "plan_meta is not the stored map for a one-layer store"
+            coarse.tofile(meta_file)
+            q = Planner(dst)
+            mem = Planner(store)
+            mem.meta = coarse
+            for qq in (0.05, 0.5, 0.95, 0.999):
+                t = float(np.quantile(a, qq))
+                got, r = real_reads(dst, t, 0, grid)
+                _, r0 = real_reads(store, t, 0, grid)
+                w = mem.reads(*mem.gt(t), 0)
+                w = w[np.lexsort((w[:, 1], w[:, 0]))]
+                same = got.shape == w.shape and (got == w).all()
+                print(f"B {B} q{qq}: count coarse {r.count} = original {r0.count}: {r.count == r0.count}; reads = "
+                      f"in-memory planner {same}; MB {r.payload_bytes_read / 1e6:.1f} vs {r0.payload_bytes_read / 1e6:.1f}",
+                      flush=True)
+                assert r.count == r0.count and same
+                assert (q.reads(*q.gt(t), 0) == mem.reads(*mem.gt(t), 0)).all()
 
 
 def check_control():
@@ -224,10 +229,11 @@ def check_ties():
 
 
 if __name__ == "__main__":
+    checks = dict(real=check_real, coords=check_coords, bucket=check_bucket, control=check_control, ties=check_ties)
+    parser = argparse.ArgumentParser(description="Run independent SkipZFP experiment checks.")
+    parser.add_argument("check", nargs="?", default="all", choices=(*checks, "all"))
+    args = parser.parse_args()
     asyncio.set_event_loop(asyncio.new_event_loop())
-    os.makedirs(SCRATCH, exist_ok=True)
-    what = sys.argv[1] if len(sys.argv) > 1 else "all"
-    for k, fn in (("real", check_real), ("coords", check_coords), ("bucket", check_bucket),
-                  ("control", check_control), ("ties", check_ties)):
-        if what in (k, "all"):
+    for name, fn in checks.items():
+        if args.check in (name, "all"):
             fn()

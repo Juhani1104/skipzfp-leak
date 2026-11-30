@@ -10,13 +10,10 @@ format does not change: each unit stores cmin = G0, cmax = G1, error bound 0, an
 codes that are multiples of 255 / B, so B must divide 255. Readers are unchanged,
 and this script runs SkipZFP's own C planner on the rewritten zone map.
 
-Why it bounds the leak: every bound is now a grid point g_0..g_B, so for x > T a
-block's state (IN if its lower bound > T, OUT if its upper bound <= T, else MAYBE)
-is the same for every T in one bucket (g_j, g_j+1]. A query's reads, merged or
-not, are therefore a function of only two things: the bucket j of its threshold,
-and the coarse zone map, which gives each block a pair of grid points (a, b). Any
-number of threshold queries teaches the store nothing beyond that pair per block
-and log2(B) bits per query about where the threshold lies.
+The ideal grid makes block classification constant in the interior of each
+bucket. The C planner applies a floating-point margin to the bounds, so this
+argument does not establish a bound over all floating-point thresholds. The
+interior check below samples 20 threshold pairs and does not cover endpoints.
 
 The script checks this, then measures, per B and read mode (no merging, 256 KB,
 whole objects):
@@ -24,12 +21,8 @@ whole objects):
   decodes (MAYBE), which merging does not change;
 - the attacks of the earlier experiments on 100 random thresholds: "cover"
   (leak.attack) and the boundary attack (boundary.py, sigma 2);
-- "oracle": an attacker that runs one query inside every bucket at gap 0. That
-  reveals every block's pair (a, b) exactly, which is all any set of threshold
-  queries can reveal. It estimates a block as last year's climatology clipped
-  into [g_a, g_b] ("oracle_clip"), or runs leak.attack on those B read sets
-  ("oracle_cover"). Neither is a proven upper bound on F1, and the cover attack
-  on 100 queries can beat them; the proven part is the information bound above.
+- "oracle": an empirical comparison using one query inside each bucket at gap 0.
+  The reported F1 and pair entropy apply to this experiment.
 """
 
 import argparse
@@ -67,13 +60,18 @@ def decoded_bounds(meta: np.ndarray, meta_size: int, n_block: int) -> tuple[np.n
 
 def coarsen(meta: np.ndarray, meta_size: int, n_block: int, g0: float, g1: float, B: int) -> np.ndarray:
     """The zone map with every block's bounds rounded outward to the grid of B buckets on [g0, g1]."""
-    if 255 % B:
-        raise ValueError("B must divide 255")
+    if B <= 0 or 255 % B:
+        raise ValueError("B must be a positive divisor of 255")
+    # Use the grid limits that will be stored in the float32 record header.
+    with np.errstate(over="ignore"):
+        g0, g1 = float(F32(g0)), float(F32(g1))
+    if not np.isfinite((g0, g1)).all() or g0 >= g1:
+        raise ValueError("grid limits must be finite and increasing in float32")
     lo, hi = decoded_bounds(meta, meta_size, n_block)
     if lo.min() < g0 or hi.max() > g1:
         raise ValueError(f"data range [{lo.min()}, {hi.max()}] is outside the grid [{g0}, {g1}]")
     step = 255 // B
-    grid = F32(g0) + np.arange(B + 1) * step / 255.0 * (float(F32(g1)) - float(F32(g0)))
+    grid = grid_points(g0, g1, B)
     a = np.clip(np.searchsorted(grid, lo, side="right") - 1, 0, B)  # largest grid point <= lo
     b = np.clip(np.searchsorted(grid, hi, side="left"), 0, B)  # smallest grid point >= hi
     m = meta.reshape(-1, meta_size).copy()
@@ -81,8 +79,10 @@ def coarsen(meta: np.ndarray, meta_size: int, n_block: int, g0: float, g1: float
     m[:, 12::2] = (a * step).astype(np.uint8)
     m[:, 13::2] = (b * step).astype(np.uint8)
     out = m.reshape(-1)
+    # Check the final bytes under the reader's comparisons before returning them.
     lo2, hi2 = decoded_bounds(out, meta_size, n_block)
-    assert (lo2 <= lo).all() and (hi2 >= hi).all(), "coarse bounds must contain the original ones"
+    if not ((lo2 <= lo).all() and (hi2 >= hi).all()):
+        raise ValueError("coarse bounds must contain the original ones")
     return out
 
 
