@@ -9,6 +9,7 @@ Months are fetched one at a time and cached, so a stalled run can be restarted.
 
 import os
 import sys
+from pathlib import Path
 
 import dask
 import numpy as np
@@ -21,6 +22,7 @@ DAYS = {6: 30, 7: 31, 8: 31}
 dask.config.set(scheduler="threads", num_workers=16)
 
 out = sys.argv[1]
+Path(out).mkdir(parents=True, exist_ok=True)
 ds = xr.open_zarr(SRC, storage_options={"token": "anon"}, chunks={"time": 24})
 
 for year, role in ((2023, "target"), (2022, "aux")):

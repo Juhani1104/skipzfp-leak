@@ -11,6 +11,7 @@ Each file is 720 hourly steps (30 days) as float32.
 
 import os
 import sys
+from pathlib import Path
 
 import dask
 import numpy as np
@@ -22,6 +23,7 @@ LON = np.r_[1400:1440, 0:216]
 dask.config.set(scheduler="threads", num_workers=16)
 
 out = sys.argv[1]
+Path(out).mkdir(parents=True, exist_ok=True)
 ds = xr.open_zarr(SRC, storage_options={"token": "anon"}, chunks={"time": 24})
 
 
