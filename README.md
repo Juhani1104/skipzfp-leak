@@ -1,6 +1,6 @@
 # skipzfp-leak
 
-**Encrypting a SkipZFP array does not hide it: which bytes each query reads gives the data away.**
+**SkipZFP payload reads can reveal information about a field even when its contents are encrypted.**
 
 [SkipZFP](https://github.com/Juhani1104/SkipZFP) answers queries such as *count(x > T)*
 on compressed arrays in cloud storage by reading only the blocks that might match. If
@@ -11,29 +11,30 @@ Parquet leaks the same way.
 
 <p align="center">
   <img src="docs/fig_maps.png" width="900"
-       alt="Temperature anomaly over Europe on 17 July 2023: the truth, the store's rebuild
+       alt="Temperature anomaly over Europe on 17 July 2023: the reference, the estimate
             with merge_gap_blocks=0 (almost identical, correlation 0.96, warm area over
             eastern Europe), and the rebuild when reads are merged within 256 KB, the new
-            default (meaningless stripes)">
+            default (visible stripes)">
 </p>
 
 <sub>Temperature anomaly over Europe on 17 July 2023, the day with the largest mean anomaly
-against July 2022. The middle map is what an encrypted object store rebuilds after
-watching 100 threshold queries; on this day it correlates 0.96 with the truth.</sub>
+against July 2022. The middle map is estimated from local storage traces of 100
+threshold queries and correlates 0.96 with the reference on this day.</sub>
 
-- **The store rebuilds the field.** With SkipZFP's old default, `merge_gap_blocks=0`,
-  which joins only adjacent blocks, the byte ranges of 100 queries rebuild a month of
-  hourly temperature to 1.1 K RMSE (last year's climatology: 2.8 K) and find the hottest
-  5% of the map with F1 0.72 (null 0.07). The store does not need the thresholds.
+- **Store traces expose temperature anomalies.** With SkipZFP's old default,
+  `merge_gap_blocks=0`, the byte ranges of 100 queries support an estimate of July
+  temperature at 4×4×4 block-mean resolution. The estimate has 1.1 K RMSE (last
+  year's climatology: 2.8 K) and finds the top 5% of blocks by anomaly with F1 0.72
+  (time-shifted null 0.07), without using the query thresholds.
 - **Merging reads within 256 KB hides most of it, and is faster.** SkipZFP's paper uses
   this setting, and SkipZFP has made it the default
   ([PR #14](https://github.com/Juhani1104/SkipZFP/pull/14)); in SkipZFP's cloud runs,
   queries at 0.1% selectivity take 49× (temperature) and 27× (wind speed) as long with
   `merge_gap_blocks=0`. The strongest attack found here still finds the hottest 5% with
   F1 0.16 (null 0.04).
-- **Response sizes still give the query away.** An observer who sees only the bytes and
-  responses of each query recovers its threshold to 1.0 K (null 4.4 K). Padding every
-  query to the same size hides it, at the bytes of a full scan.
+- **Payload totals reveal threshold information in the model.** With 256 KB merging,
+  the simulated per-query payload byte and request totals give a median threshold error
+  of about 1.0 K (null 4.4 K). A fixed full scan makes those two simulated totals constant.
 
 ## Installation
 
@@ -43,12 +44,34 @@ Python 3.11 or newer.
 
 ```bash
 git clone https://github.com/Juhani1104/SkipZFP.git
-pip install -e SkipZFP
+git -C SkipZFP checkout 9d1913b
+python -m pip install -e SkipZFP
 git clone https://github.com/Juhani1104/skipzfp-leak.git
 cd skipzfp-leak
 pip install scipy matplotlib xarray dask gcsfs
 pip install pyarrow duckdb   # only for the Parquet experiments
 ```
+
+## Fixed-read defense demo
+
+```bash
+python fixed_read_demo.py
+python fixed_read_demo.py --json
+```
+
+The demo writes a small synthetic SkipZFP store locally. It needs SkipZFP and its
+dependencies from Installation. No ERA5 data or cloud credentials are required.
+The manifest is sorted once for the immutable store. Each query reads each
+manifest object in full and in order into trusted client memory. SkipZFP runs its
+usual query against that copy, including selective block decoding.
+
+The demo checks six thresholds. For each one, the normal reader and the fixed-read
+reader must match a full scan of the decoded values and decode the same number of
+blocks. The fixed-read path must repeat the complete sequence of GET keys, byte
+ranges and response lengths, including metadata. The output reports payload GETs,
+payload bytes and decoded blocks. JSON also includes the full fixed sequence.
+The cost is a whole-store transfer and enough client memory for a compressed copy
+per query. Client responses and network timing are outside this check.
 
 ## Quick start
 
@@ -91,8 +114,9 @@ read sets alone. This is one seed; the tables below average three.
 payload and the zone map are encrypted, but object names and sizes are not, and the
 store sees every range request. It knows the public SkipZFP format and has last year's
 field of the same kind (public reanalysis data), but not this year's, and not the
-thresholds. A weaker observer, such as an eavesdropper on TLS, sees only the bytes and
-the number of responses per query.
+thresholds. The SkipZFP experiments use local storage traces under this observation
+model. The Parquet section tests encrypted files. A weaker model assumes the
+observer receives per-query payload byte and request totals.
 
 1. **Record.** For a threshold query x > T, SkipZFP reads exactly the blocks whose
    stored range contains T (the MAYBE blocks), merged into range requests. The store
@@ -140,9 +164,9 @@ July 2023 2 m temperature over Europe (128×256 at 0.25°, 704 hours), the paper
 | Aggregate queries | F1 0.51 with adjacent blocks only, 0.06 at 256 KB |
 | Fixed alert levels | the read set of x > 30 °C is the alert area (F1 0.92, random 0.07) |
 | A summer as 544 tiles | x > 38 °C reads 93 tiles, 91 of which reach 38 °C |
-| Encrypted Parquet | the hottest 5% of row groups with F1 0.84 (null 0.15) |
-| Response sizes only | the threshold to 1.0 K at 256 KB (null 4.4 K) |
-| Padding the sizes | a ladder ×2 still leaves 2.2–3.1 K; one size for all reaches the null |
+| Encrypted Parquet | given a byte-range to row-group map, the hottest 5% of row groups with F1 0.84 (null 0.15) |
+| Simulated payload totals | threshold error about 1.0 K at 256 KB (null 4.4 K) |
+| Padding the sizes | a ladder ×2 gives 2.2–3.1 K median error; the fixed-scan simulation gives the same totals for all queries |
 | Coarse zone map | 5 buckets with 256 KB merging come within 0.02 of the null, at 3.5–4.2× the decoding |
 | Dummy reads, batching | F1 0.22 with 20% dummy reads, 0.19 with batches of 16 |
 
@@ -197,22 +221,28 @@ against the boundary attack, 3 seeds.
 | none | 4.1 | 29,013 | 0.73 | ordering |
 | random dummy reads, 1% of blocks | 4.3 | 31,359 | 0.68 | drop isolated reads, then ordering |
 | random dummy reads, 20% | 7.5 | 63,487 | 0.22 | drop isolated reads, then ordering |
-| batches of 16 queries (store sees only the union) | 4.1 | 29,013 | 0.19 | read frequency: rarely read blocks are extreme |
+| batches of 16 queries (store sees only the union) | – | – | 0.19 | read frequency: rarely read blocks are extreme |
 | whole 64×16×32 sub-chunk | 17.0 | 63 | 0.20 | ordering |
 | merge within 256 KB | 20.1 | 12 | 0.16 | boundary |
-| full scan | 23.1 | 11 | – | nothing to see |
+| full scan of all objects | 23.1 | 11 | – | constant payload read set |
 
 <p align="center">
   <img src="docs/fig_tradeoff.png" width="900"
-       alt="Hottest-5% F1 against MB and requests per query for every defense">
+       alt="Hottest-5% F1 against MB and requests per query for defenses with matching leak and cost records">
 </p>
 
+The archived batching rows report costs for the separate source queries. The table and
+figure leave those costs out. New `defense.py` runs use the union of each complete
+batch for both scoring and cost, and amortize bytes and requests over its source queries.
+For example, a budget of 100 queries supplies six complete batches of 16, or 96 queries.
+
 **Coarse zone map.** The writer can round every block's bounds outward to one public grid
-of B buckets (`bucket.py`). The record format does not change and SkipZFP's reader is
-not touched: each unit just stores the grid. Every threshold inside one bucket then reads
-the same blocks, so any number of queries reveals at most which pair of grid points
-bounds each block, plus log2(B) bits per query. The price is decoding, since more blocks
-become MAYBE. At 256 KB, the better of the ordering and boundary attacks, 3 seeds:
+of B buckets (`bucket.py`). The format works with the existing SkipZFP reader. The
+ideal grid gives the same classification within each bucket. The C planner applies
+a floating-point margin to its bounds, and the experiment samples 20 pairs of
+interior thresholds. The F1 and entropy results describe the experiment. More blocks
+can become MAYBE, increasing decoding. The table reports the better of the
+ordering and boundary methods, with 3 seeds for the 256 KB results.
 
 | Zone map | Blocks decoded per query | Hottest-5% F1, adjacent only | at 256 KB, July (null) | at 256 KB, January (null) |
 |---|---|---|---|---|
@@ -224,10 +254,8 @@ become MAYBE. At 256 KB, the better of the ordering and boundary attacks, 3 seed
 
 Five buckets together with 256 KB merging bring both months to within 0.02 of their
 nulls, at 3.5× (July) and 4.2× (January) the blocks decoded, while the bytes read barely
-change (21.9 against 20.2 MB per query in July). Buckets need the merging: at
-`merge_gap_blocks=0`, an attacker that runs one query inside each of the 5 buckets
-learns every block's pair of grid points and finds the hottest 5% with F1 0.31
-(null 0.03).
+change (21.9 against 20.2 MB per query in July). The separate five-bucket experiment
+with `merge_gap_blocks=0` reports F1 0.31 (null 0.03).
 
 <p align="center">
   <img src="docs/fig_summary.png" width="900"
@@ -239,42 +267,36 @@ learns every block's pair of grid points and finds the hottest 5% with F1 0.31
 
 ### Response sizes and padding
 
-The weaker observer writes last year's field in the public SkipZFP format, runs
-SkipZFP's planner on it for 400 thresholds, and takes as T the one whose bytes and
-requests are nearest the observed pair (`volume.py`). The client can pad every query
-first (`pad.py`): bytes up to the next rung of a public geometric ladder with ratio r,
-by reading extra bytes it then discards, and requests up to the next rung by splitting
-reads; or every query to the same size, the whole array and the most requests any
-threshold needs on last year's field. The attacker pads its calibration the same way,
-so a query reveals at most log2 of the number of rungs in bits, and ties are split by
-the median of the tied thresholds. The padding is simulated on SkipZFP's planned reads.
-Median error of the recovered threshold, 100 queries, 3 seeds:
+The weaker observer is assumed to know the payload bytes and request count for
+each query. `volume.py` obtains these totals from SkipZFP's plans. It uses last year's
+field for calibration. This experiment assumes that measurements are grouped by
+query and does not measure TLS packet sizes, timing, or connection reuse.
 
-| Reads | Padding | Rungs | Median error (K) | MB per query | Requests per query |
+`pad.py` models geometric ladders by rounding the two payload totals separately.
+The number of distinct pairs observed in each sample is descriptive. Calibration
+counts do not bound the number of outcomes on a new field or workload. The
+committed ladder results report the median absolute threshold error over 100
+queries, averaged across three seeds:
+
+| Reads | Padding | Calibration pairs | Median error (K) | MB per query | Requests per query |
 |---|---|---|---|---|---|
 | July, adjacent blocks only | none | 400 | 0.62 | 4.1 | 29,126 |
 | July, merged within 256 KB | none | 335 | 1.04 | 20.2 | 12 |
 | | ladder ×1.25 | 11 | 2.69 | 21.8 | 14 |
 | | ladder ×2 | 4 | 3.12 | 22.2 | 17 |
-| | same size for all | 1 | 4.39 (null 4.39) | 23.1 | 26 |
 | Summer as 544 tiles, merged within 256 KB | none | 399 | 1.06 | 48.4 | 459 |
 | | ladder ×1.25 | 22 | 1.13 | 55.5 | 511 |
 | | ladder ×2 | 7 | 2.24 | 61.9 | 631 |
-| | same size for all | 1 | 4.53 (null 4.53) | 71.3 | 528 |
 | Summer as 544 tiles, whole objects | none | 151 | 2.21 | 60.2 | 459 |
 | | ladder ×2 | 3 | 2.63 | 67.8 | 631 |
-| | same size for all | 1 | 4.53 (null 4.53) | 71.3 | 528 |
 
-Merging does not hide what the client asked: at 256 KB the threshold is within about
-1 K in both July and January (0.94 K). A ladder does not hide it either. Even a ratio of
-2, which leaves 3 to 7 sizes (at most 1.6–2.8 bits per query), still gives it away to
-2.2–3.1 K. Only giving every query the same size reaches the null, and that size is the
-whole array: 14% more bytes than 256 KB merging for July and 47% more for the summer
-tiles. For one month, whole-object reads already give every query the same size, so
-they also reach the null, with 11 requests instead of 26. January behaves like July
-(at 256 KB: 3.09 K at ×2, 4.71 K with the same size, the null). The finer
-ladders do not order neatly: on whole tiles a ratio of 1.1 gives 1.53 K against 2.21 K
-unpadded.
+The current `constant` policy models a fixed full scan of every object, once per query.
+That determines both payload totals independently of the threshold: 23.1 MB and 11
+requests for July, and 71.3 MB and 544 requests for the summer tiles. The committed
+`results3/pad.jsonl` predates this policy. Its `constant` rows used a request-count
+floor estimated from the auxiliary field. Some target queries exceeded that floor,
+so those rows cannot demonstrate a constant request count. The recorded `rungs` and
+`bits` fields describe the old calibration sample.
 
 ### More experiments
 
@@ -365,11 +387,14 @@ hidden. The same July field was written as 704 row groups of 32,768 rows in two 
 by hour (one row group per hour), or by 16×32 tile and then hour (one row group per
 tile and 64 hours, like SkipZFP's objects). A client with the key ran `count(x > T)`
 through `pyarrow.dataset`, and through DuckDB's own Parquet encryption and reader over
-HTTP against a server that logs every range request. In every query both read exactly
-the row groups whose maximum exceeds T.
+HTTP against a server that logs every range request. With the experiment's byte-range
+to row-group map, the observed reads corresponded to the groups whose maximum
+exceeded T in every measured query.
 
-Ranking the row groups by how many of 100 heat queries (98th to 99.999th percentile)
-read them, with no auxiliary data and no thresholds, 3 seeds:
+For PyArrow the experimenter obtained the map from decrypted footer metadata.
+For DuckDB the experimenter built it using calibration queries with the key.
+The following ranking results assume that map is already known. They use 100 heat
+queries (98th to 99.999th percentile), three seeds, and no knowledge of their thresholds:
 
 | Row order | Spearman ρ with the true maximum (null) | Hottest-5% F1 (null) | MB per query, pyarrow / DuckDB | Requests per query, pyarrow / DuckDB |
 |---|---|---|---|---|
@@ -389,29 +414,35 @@ hottest row groups no better than the null (pyarrow, 2 seeds).
   `merge_gap_blocks` allows 256 KB of unneeded bytes at the rate being read, which is
   4000 blocks at the paper's 8 bits per value. Do not set `merge_gap_blocks=0` when the
   store is not trusted.
-- Treat the thresholds as visible to anyone who sees response sizes. Making every query
-  read the same amount hides them, at the cost of a full scan in bytes; for one month,
-  whole-object reads do this with the fewest requests.
-- When the residue at 256 KB matters, a coarse zone map with 5 buckets removes it at
-  about 4× the decoding, without changing the reader. Whole-object reads also hide the
-  field inside each object, but with many small objects, which objects a query reads
-  still shows where the values are.
+- If thresholds are sensitive, account for both bytes and request counts. Reading
+  the same public set of objects and ranges for every query fixes those payload
+  observations. Timing and other traffic require separate evaluation.
+- With 256 KB merging and five buckets, July's measured F1 was 0.08 (null 0.06)
+  and January's was 0.25 (null 0.23), at about 4× the decoding. These results
+  quantify the tested workload. Reading whole objects can still reveal which
+  objects were selected.
 - Do not rely on random dummy reads: real read sets are connected, dummy ones are not.
   Batching queries still shows how often each block is read.
-- Encrypted Parquet has the same leak through its row-group statistics, most of all for
-  tail filters on files ordered by space and then time.
+- For encrypted Parquet, selective I/O can reveal row-group selection when the
+  byte-range map is known, especially for tail filters on the tested tiled layout.
 
 ## Reproducing
 
 | Level | Command | Needs |
 |---|---|---|
+| Verify the fixed-read defense | `python fixed_read_demo.py --json` | SkipZFP, NumPy and Zarr |
 | Redraw the figures | `python figures.py` and `python maps.py` | the result files; `maps.py` also needs `data/` and `stores/` |
 | Run the checks | `VERIFY_SCRATCH=DIR python verify3.py all` | `data/`, `stores/` and pyarrow |
-| Rerun an experiment | see the table below | `data/` from the fetch scripts; each script writes the stores it needs |
+| Rerun an experiment | see the table below | `data/` and the stores described below |
 
 `data/` and `stores/` are large and not in the repository; the fetch scripts download
 the fields from the public [ARCO-ERA5](https://github.com/google-research/arco-era5)
-store, and the experiments write the SkipZFP stores they need.
+store. Start with the Quick start to build the July store. Run the other-months and
+summer experiments before using checks that open their stores.
+
+The checked-in JSONL files are the published results. Many scripts append, so set
+`OUT=$(mktemp -d)` before running the commands below and use a fresh `OUT` per run.
+Use separate output paths for repeated configurations that you want to keep apart.
 
 <details>
 <summary>Result → script → result file</summary>
@@ -419,22 +450,22 @@ store, and the experiments write the SkipZFP stores they need.
 | Result | Command | Output |
 |---|---|---|
 | Fetch July 2022 and 2023 | `python fetch.py data` | `data/*_07.npy` |
-| Real queries with logged ranges | `python capture.py OUT --gaps 0,16,250,4000 --n 5` | ranges + stats |
-| Merge gaps, number of queries, layouts | `python run_real.py results2/real_t2m_07.jsonl` | `results2/real_t2m_07.jsonl` |
-| Defenses | `python defense.py results2/defense_t2m_07.jsonl` | `results2/defense_t2m_07.jsonl` |
-| Nulls, frequency attack | `python extra.py results2/extra_t2m_07.jsonl` | `results2/extra_t2m_07.jsonl` |
-| No auxiliary data, range queries | `python variants.py results2/variants_t2m_07.jsonl` | `results2/variants_t2m_07.jsonl` |
-| Other months and variables | `python fetch2.py data && sh run_general.sh` | `results2/general_*.jsonl` |
+| Real queries with logged ranges | `python capture.py "$OUT/captured" --gaps 0,16,250,4000 --n 5` | ranges + stats |
+| Merge gaps, number of queries, layouts | `python run_real.py "$OUT/real_t2m_07.jsonl"` | `$OUT/real_t2m_07.jsonl` |
+| Defenses | `python defense.py "$OUT/defense_t2m_07.jsonl"` | `$OUT/defense_t2m_07.jsonl` |
+| Nulls, frequency attack | `python extra.py "$OUT/extra_t2m_07.jsonl"` | `$OUT/extra_t2m_07.jsonl` |
+| No auxiliary data, range queries | `python variants.py "$OUT/variants_t2m_07.jsonl"` | `$OUT/variants_t2m_07.jsonl` |
+| Other months and variables | `python fetch2.py data && sh run_general.sh "$OUT"` | `$OUT/general_*.jsonl` |
 | Fetch June to August 2022 and 2023 | `python fetch3.py data` | `data/*_t2m_jja.npy` |
-| Boundary attack | `python boundary.py results3/boundary_t2m_07.jsonl --gaps 0,16,250,4000,15625,object`; for `t2m_01`, `ws_07`, `tp_07`: `--var VAR --seeds 2 --gaps 0,4000,15625,object` | `results3/boundary_*.jsonl` |
-| Coarse zone map | `python bucket.py results3/bucket_VAR.jsonl --var VAR --seeds 3` | `results3/bucket_*.jsonl` |
-| Aggregate queries | `python agg.py validate && python agg.py run results3/agg_t2m_07.jsonl` | `results3/agg_t2m_07.jsonl` |
-| Fixed alert levels | `python workload.py results3/workload.jsonl` | `results3/workload.jsonl` |
-| Response sizes | `python volume.py results3/volume.jsonl` and `--var t2m_01` | `results3/volume.jsonl` |
-| Padding the sizes | `python pad.py results3/pad.jsonl` | `results3/pad.jsonl` |
-| Orientation without auxiliary data | `python noaux.py results3/noaux.jsonl` | `results3/noaux.jsonl` |
-| Many objects | `python summer.py results3/summer.jsonl` and `python summer.py results3/summer_tiles.jsonl --chunk 64,32,64` | `results3/summer*.jsonl` |
-| Encrypted Parquet | `python pq_leak.py WORK results3/pq_t2m_07.jsonl --seeds 3` and `python duck_leak.py WORK results3/duck_t2m_07.jsonl` | `results3/pq_t2m_07.jsonl`, `results3/duck_t2m_07.jsonl` |
+| Boundary attack | `python boundary.py "$OUT/boundary_t2m_07.jsonl" --gaps 0,16,250,4000,15625,object`; for `t2m_01`, `ws_07`, `tp_07`: `--var VAR --seeds 2 --gaps 0,4000,15625,object` | `$OUT/boundary_*.jsonl` |
+| Coarse zone map | `python bucket.py "$OUT/bucket_VAR.jsonl" --var VAR --seeds 3` | `$OUT/bucket_*.jsonl` |
+| Aggregate queries | `python agg.py validate && python agg.py run "$OUT/agg_t2m_07.jsonl"` | `$OUT/agg_t2m_07.jsonl` |
+| Fixed alert levels | `python workload.py "$OUT/workload.jsonl"` | `$OUT/workload.jsonl` |
+| Response sizes | `python volume.py "$OUT/volume.jsonl"` and `--var t2m_01` | `$OUT/volume.jsonl` |
+| Padding the sizes | `python pad.py "$OUT/pad.jsonl"` | `$OUT/pad.jsonl` |
+| Orientation without auxiliary data | `python noaux.py "$OUT/noaux.jsonl"` | `$OUT/noaux.jsonl` |
+| Many objects | `python summer.py "$OUT/summer.jsonl"` and `python summer.py "$OUT/summer_tiles.jsonl" --chunk 64,32,64` | `$OUT/summer*.jsonl` |
+| Encrypted Parquet | `python pq_leak.py WORK "$OUT/pq_t2m_07.jsonl" --seeds 3` and `python duck_leak.py WORK "$OUT/duck_t2m_07.jsonl"` | `$OUT/pq_t2m_07.jsonl`, `$OUT/duck_t2m_07.jsonl` |
 | Checks | `VERIFY_SCRATCH=DIR python verify3.py all` | printed |
 | Figures | `python maps.py && python figures.py` | `docs/*.png` |
 
@@ -446,6 +477,7 @@ store, and the experiments write the SkipZFP stores they need.
 leak.py           what the store sees, the ordering attack, scores
 plan.py           SkipZFP's own planner and merge, without reading payloads
 capture.py        real queries through a store that logs every range request
+fixed_read_demo.py  fixed-read defense and count verification on synthetic data
 fetch*.py         ERA5 downloads from the public ARCO-ERA5 store
 run_real.py …     one script per experiment (see Reproducing)
 pq_probe.py       encrypted Parquet with a logging filesystem, used by pq_leak.py
@@ -468,9 +500,11 @@ docs/             figures
   numbers are only as strong as the attacks tried: ordering, boundary, read count,
   read frequency and dropping isolated reads. The boundary attack's smoothing width was
   chosen among σ = 1, 2 and 4; at 256 KB in July they give F1 0.12, 0.16 and 0.16.
-- Response sizes were used only by the weaker observer, and timing not at all.
-- Padding is simulated on the planned reads: its cost in time, and what the extra reads
-  show the store, were not measured.
+- The volume model uses planner payload totals with query boundaries given. Network
+  framing, retries, timing, and concurrent traffic were outside the measurements.
+- The padding experiments simulate payload totals. The fixed-read demo measures GET
+  traces on an immutable local synthetic store. A deployment would need to account
+  for version changes, retries, response sizes and timing.
 
 ## Related work
 
