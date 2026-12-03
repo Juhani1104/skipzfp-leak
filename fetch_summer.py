@@ -1,6 +1,6 @@
-"""Fetch a whole summer (June to August) of ERA5 2 m temperature, same region as fetch.py.
+"""Fetch a whole summer (June to August) of ERA5 2 m temperature, same region as fetch_july.py.
 
-usage: python fetch3.py DATA_DIR
+usage: python fetch_summer.py DATA_DIR
 
 Writes target_t2m_jja.npy (2023) and aux_t2m_jja.npy (2022), 92 days of hourly
 steps each (2208 x 128 x 256 float32), for the many-objects experiment (summer.py).

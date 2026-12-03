@@ -1,6 +1,6 @@
 """Leakage of real SkipZFP read patterns: merge gap x number of queries x layout.
 
-usage: python run_real.py OUT.jsonl [--var t2m] [--orders 012,120] [--seeds 3]
+usage: python merge_gaps.py OUT.jsonl [--var t2m] [--orders 012,120] [--seeds 3]
 
 For each layout, merge gap and seed, draws 400 thresholds uniformly between the 2nd
 and 98th percentile of the target field, plans every query with SkipZFP's own

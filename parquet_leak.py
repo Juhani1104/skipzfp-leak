@@ -1,6 +1,6 @@
 """Leakage of encrypted Parquet under threshold filters, measured with pyarrow's real reader.
 
-usage: python pq_leak.py WORKDIR OUT.jsonl [--n 100] [--seeds 2]
+usage: python parquet_leak.py WORKDIR OUT.jsonl [--n 100] [--seeds 2]
 
 The same month of temperature as the SkipZFP experiments is written as Parquet with
 modular encryption (footer and data encrypted), in two common row orders, 704 row
@@ -12,7 +12,7 @@ tiles  rows sorted by 16x32 spatial tile, then hour, then y, x: one row group pe
 
 A client with the keys runs count_rows(t2m > T) through pyarrow.dataset. pyarrow
 skips row groups whose decrypted max is <= T, and a logging filesystem records the
-byte ranges it reads, which is all the store sees (pq_probe.py). A row group counts
+byte ranges it reads, which is all the store sees (parquet_trace.py). A row group counts
 as read when a range overlaps its t2m column chunk, so pyarrow's own coalescing of
 nearby ranges is included.
 
@@ -41,7 +41,7 @@ import pyarrow.parquet.encryption as pe
 from scipy import stats
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import pq_probe  # noqa: E402
+import parquet_trace  # noqa: E402
 from variants import top_f1  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -65,7 +65,7 @@ def rows_in_order(a: np.ndarray, layout: str) -> tuple[pa.Table, np.ndarray]:
 
 def write(table: pa.Table, path: str):
     kms = pe.KmsConnectionConfig()
-    cf = pe.CryptoFactory(lambda c: pq_probe.KMS(c))
+    cf = pe.CryptoFactory(lambda c: parquet_trace.KMS(c))
     enc = pe.EncryptionConfiguration(footer_key="fk", column_keys={"ck": ["t2m"]},
                                      encryption_algorithm="AES_GCM_V1",
                                      cache_lifetime=datetime.timedelta(minutes=5),
@@ -104,7 +104,7 @@ def main() -> None:
         assert np.allclose(stat_max, rg_max), "row group order differs from the scoring key"
         fso = ds.ParquetFragmentScanOptions(decryption_config=ds.ParquetDecryptionConfig(cf, kms, dec))
         dset = ds.dataset(path, format=ds.ParquetFileFormat(default_fragment_scan_options=fso),
-                          filesystem=pafs.PyFileSystem(pq_probe.Handler()))
+                          filesystem=pafs.PyFileSystem(parquet_trace.Handler()))
         shift = 288 if layout == "time" else 4
         n_win = 11  # row groups per tile in the tiles layout
         for seed in range(args.seeds):
@@ -113,12 +113,12 @@ def main() -> None:
             R = np.zeros((args.n, len(spans)), bool)
             nbytes, nreq = [], []
             for i, thr in enumerate(T):
-                pq_probe.LOG.clear()
+                parquet_trace.LOG.clear()
                 dset.count_rows(filter=ds.field("t2m") > float(thr))
-                for s, e in pq_probe.LOG:
+                for s, e in parquet_trace.LOG:
                     R[i] |= (s < spans[:, 0] + spans[:, 1]) & (e > spans[:, 0])
-                nbytes.append(sum(e - s for s, e in pq_probe.LOG))
-                nreq.append(len(pq_probe.LOG))
+                nbytes.append(sum(e - s for s, e in parquet_trace.LOG))
+                nreq.append(len(parquet_trace.LOG))
             exact = float(np.mean([(R[i] == (rg_max > T[i])).mean() for i in range(args.n)]))
             k = R.sum(0).astype(float)
             if layout == "time":

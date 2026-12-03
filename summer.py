@@ -20,7 +20,7 @@ Scores:
 - blocks: hottest 5% F1 of leak.attack against a summer climatology (last
   year's same hour of day, smoothed over +-7 days), null 12 days later;
 - objects: the number of queries that read each object ranks its maximum (as in
-  pq_leak.py), scored by Spearman rho and F1 of the hottest objects (5, or 5%
+  parquet_leak.py), scored by Spearman rho and F1 of the hottest objects (5, or 5%
   when there are more than 100), null shifted by 4 objects in time (about 11
   days); for the alert levels,
   F1 of the objects read by x > T against the objects whose max exceeds T.

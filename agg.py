@@ -12,7 +12,7 @@ maximum directly, without ordering the queries first.
 
 `validate` checks AggPlanner's reads byte for byte against real aggregate_gt
 calls logged by capture.LoggingStore. `run` plans aggregate queries with the
-same thresholds as run_real.py and scores two attacks: the count-query attack
+same thresholds as merge_gaps.py and scores two attacks: the count-query attack
 (seriation) and the read-count attack.
 """
 
@@ -103,7 +103,7 @@ def run(out_path: str, var: str, seeds: int) -> None:
         for seed in range(seeds):
             t0 = time.time()
             rng = np.random.default_rng(seed)
-            T = np.quantile(a, rng.uniform(0.02, 0.98, max(NQ)))  # same thresholds as run_real.py
+            T = np.quantile(a, rng.uniform(0.02, 0.98, max(NQ)))  # same thresholds as merge_gaps.py
             R = np.zeros((len(T), *f.truth.shape), bool)
             nbytes, nreq = [], []
             for i, t in enumerate(T):

@@ -1,6 +1,6 @@
-"""Independent checks of the results3 experiments.
+"""Independent checks of the experiments against the real SkipZFP reader.
 
-usage: python verify3.py [real|coords|bucket|control|ties|all]
+usage: python verify.py [real|coords|bucket|control|ties|all]
 
 real     SkipZFP's real query_gt, with every payload read logged, against the
          planner on the July store and both summer stores (34 time objects; 544
@@ -16,7 +16,7 @@ control  the summer attacks on read sets whose block positions are shuffled by
          one fixed permutation: the score must fall to the null, so the attack
          uses only what the reads say, never the truth.
 ties     object and row-group "hottest 5%" F1 counts reads per object; many
-         objects tie, and a single random tie-break decided the reported F1.
+         objects tie, so a single random tie-break would decide the F1.
          Here: the expected F1 over 500 random tie-breaks, and its range.
 """
 
@@ -40,7 +40,7 @@ from summer import OBJ_T, SummerField, per_object  # noqa: E402
 from summer import observe as observe_grid  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRATCH = os.environ.get("VERIFY_SCRATCH", "/tmp/verify3")
+SCRATCH = os.environ.get("VERIFY_SCRATCH", "/tmp/skipzfp-leak-verify")
 STORES = {  # name: (store dir, data, object shape)
     "july": ("t2m_120", "target_2023_07", (64, 128, 256)),
     "summer_time": ("t2m_jja_120", "target_t2m_jja", (64, 128, 256)),
@@ -213,7 +213,7 @@ def check_ties():
             print(f"{name} tail seed {seed}: top-{k} objects F1 expected {m:.2f} ({lo:.2f}-{hi:.2f}), null {mn:.2f} "
                   f"({lon:.2f}-{hin:.2f}); objects tied at the cut (count {kth:.0f}): {(cnt == kth).sum()}", flush=True)
     # Parquet / DuckDB, time-sorted layout: 704 row groups (hours), max per row group
-    from pq_leak import rows_in_order
+    from parquet_leak import rows_in_order
 
     a = np.load(f"{HERE}/data/target_2023_07.npy").astype("float32")[:704]
     for layout in ("time", "tiles"):

@@ -1,6 +1,6 @@
 """Null baselines and attacks aimed at the defenses that looked strongest.
 
-usage: python extra.py OUT.jsonl [--order 120] [--n 100,400] [--seeds 2]
+usage: python defense_attacks.py OUT.jsonl [--order 120] [--n 100,400] [--seeds 2]
 
 1. Null: the same attack scored against a time-shifted truth (12 days later). A
    rebuilt field that only reflects geography and the seasonal cycle scores the

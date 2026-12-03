@@ -19,7 +19,7 @@ The script checks this, then measures, per B and read mode (no merging, 256 KB,
 whole objects):
 - cost: payload MB and requests per query, and the share of blocks the query
   decodes (MAYBE), which merging does not change;
-- the attacks of the earlier experiments on 100 random thresholds: "cover"
+- the attacks of merge_gaps.py and boundary.py on 100 random thresholds: "cover"
   (leak.attack) and the boundary attack (boundary.py, sigma 2);
 - "oracle": an empirical comparison using one query inside each bucket at gap 0.
   The reported F1 and pair entropy apply to this experiment.
@@ -35,7 +35,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from boundary import anchors, object_reads, spread  # noqa: E402
-from extra import null_scores  # noqa: E402
+from defense_attacks import null_scores  # noqa: E402
 from leak import Field, attack, observe, orient, scores, seriate  # noqa: E402
 from plan import Planner  # noqa: E402
 

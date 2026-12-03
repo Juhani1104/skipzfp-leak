@@ -6,7 +6,7 @@ Runs the attack on 100 queries (seed 0, layout 120) at merge gap 0 (SkipZFP's
 old default) and 4000 blocks (256 KB, the paper's setting and the new default), and draws the true
 temperature anomaly against last year's climatology next to both rebuilt
 anomalies, for the hottest day of the month in the target data.
-Writes docs/fig_maps.png and results2/maps.npz.
+Writes docs/fig_maps.png and results/maps.npz.
 """
 
 import os
@@ -43,7 +43,7 @@ sl = slice(day * 6, (day + 1) * 6)
 panels = [("truth", f.anom[sl].mean(0)),
           ("store's rebuild: adjacent blocks only (old default)", (est[0] - f.clim)[sl].mean(0)),
           ("store's rebuild: merging within 256 KB (new default)", (est[4000] - f.clim)[sl].mean(0))]
-np.savez(f"{HERE}/results2/maps.npz", day=day, **{f"p{i}": v for i, (_, v) in enumerate(panels)})
+np.savez(f"{HERE}/results/maps.npz", day=day, **{f"p{i}": v for i, (_, v) in enumerate(panels)})
 v = float(np.quantile(np.abs(panels[0][1]), 0.99))
 fig, axes = plt.subplots(1, 3, figsize=(14, 3.6), facecolor=SURF, layout="constrained")
 for ax, (title, img) in zip(axes, panels):

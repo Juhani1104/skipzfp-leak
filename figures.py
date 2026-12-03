@@ -8,7 +8,7 @@ fig_tradeoff.png  leakage against bytes read per query for every defense, each
                   against its best attack (100 queries)
 fig_maps.png      true anomaly, attacker's anomaly and hottest-5% overlap for one day
 fig_summary.png   leakage and client decoding against bytes read per query, for SkipZFP's
-                  merge gaps, whole-object reads and the coarse zone map (results3)
+                  merge gaps, whole-object reads and the coarse zone map
 """
 
 import collections
@@ -23,8 +23,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-R = f"{HERE}/results2"
-R3 = f"{HERE}/results3"
+R = f"{HERE}/results"
 OUT = f"{HERE}/docs"
 os.makedirs(OUT, exist_ok=True)
 
@@ -52,8 +51,8 @@ def mean_by(rs, keys, val):
 
 GAP = {0: "adjacent blocks only", 16: "merge 1 KB", 64: "merge 4 KB", 250: "merge 16 KB",
        1000: "merge 64 KB", 4000: "merge 256 KB", 15625: "merge 1 MB"}
-# the fixed attacks of the later experiments: ordering ("cover") and boundary with sigma 2
-LATER_ATTACKS = ("cover", "anchor_known_s2", "anchor_unknown_s2")
+# the attacks reported for merged reads: ordering ("cover") and boundary with sigma 2
+REPORTED_ATTACKS = ("cover", "anchor_known_s2", "anchor_unknown_s2")
 
 
 def label(name, param):
@@ -68,8 +67,8 @@ def label(name, param):
 
 
 def fig_queries():
-    rs = [r for r in rows("real_t2m_07.jsonl") if r.get("order") == "120"]
-    base = [r for r in rows("real_t2m_07.jsonl") if r.get("attack") == "climatology"][0]
+    rs = [r for r in rows("merge_gaps_t2m_07.jsonl") if r.get("order") == "120"]
+    base = [r for r in rows("merge_gaps_t2m_07.jsonl") if r.get("attack") == "climatology"][0]
     gaps = [0, 16, 250, 4000, 15625]
     fig, axes = plt.subplots(1, 2, figsize=(10, 4))
     for ax, (val, label) in zip(axes, (("rmse", "RMSE of rebuilt field (K)"),
@@ -113,14 +112,14 @@ def fig_tradeoff(n=100):
     The merge gaps include the boundary attack (3 seeds), and other defenses have
     2 seeds. Batching is plotted only when union-based costs are available."""
     rs = [r for r in rows("defense_t2m_07.jsonl") if r["queries"] == n]
-    ex = [r for r in rows("extra_t2m_07.jsonl") if r["queries"] == n] if os.path.exists(f"{R}/extra_t2m_07.jsonl") else []
+    ex = [r for r in rows("defense_attacks_t2m_07.jsonl") if r["queries"] == n] if os.path.exists(f"{R}/defense_attacks_t2m_07.jsonl") else []
     bd = []
-    if os.path.exists(f"{R3}/boundary_t2m_07.jsonl"):
-        bd = [dict(r, defense="merge", param=r["gap"]) for r in map(json.loads, open(f"{R3}/boundary_t2m_07.jsonl"))
-              if r["queries"] == n and r["attack"] in LATER_ATTACKS and isinstance(r["gap"], int) and r["gap"] > 0]
+    if os.path.exists(f"{R}/boundary_t2m_07.jsonl"):
+        bd = [dict(r, defense="merge", param=r["gap"]) for r in map(json.loads, open(f"{R}/boundary_t2m_07.jsonl"))
+              if r["queries"] == n and r["attack"] in REPORTED_ATTACKS and isinstance(r["gap"], int) and r["gap"] > 0]
     costs = collections.defaultdict(list)
     for r in rs:
-        # Archived batch rows measured individual plans before taking the union.
+        # Batch rows without cost_model carry the cost of each query alone, not of the union.
         if r["defense"] == "batch" and r.get("cost_model") != "batch_union":
             continue
         costs[(r["defense"], r["param"])].append((r["mb_per_query"], r["requests_per_query"]))
@@ -166,14 +165,14 @@ def fig_summary():
     def add(lab, fam, rs, dec):
         by_seed = collections.defaultdict(list)
         for r in rs:
-            if r["attack"] in LATER_ATTACKS:
+            if r["attack"] in REPORTED_ATTACKS:
                 by_seed[r["seed"]].append(r)
         best = [max(v, key=lambda r: r["hot_f1"]) for v in by_seed.values()]
         pts.append((lab, fam, np.mean([r["mb_per_query"] for r in best]), dec,
                     np.mean([r["hot_f1"] for r in best]), np.mean([r["hot_f1_null"] for r in best])))
 
-    bk = [json.loads(x) for x in open(f"{R3}/bucket_t2m.jsonl")]
-    bd = [json.loads(x) for x in open(f"{R3}/boundary_t2m_07.jsonl")]
+    bk = [json.loads(x) for x in open(f"{R}/bucket_t2m_07.jsonl")]
+    bd = [json.loads(x) for x in open(f"{R}/boundary_t2m_07.jsonl")]
     dec0 = np.mean([r["decode_frac"] for r in bk if r["buckets"] == "none" and r["mode"] == "0"])
     add("adjacent blocks only (old default)", 0, [r for r in bk if r["buckets"] == "none" and r["mode"] == "0"], dec0)
     for g, lab in ((16, "merge 1 KB"), (250, "merge 16 KB")):
@@ -223,9 +222,9 @@ def fig_summary():
 
 
 if __name__ == "__main__":
-    if os.path.exists(f"{R}/real_t2m_07.jsonl"):
+    if os.path.exists(f"{R}/merge_gaps_t2m_07.jsonl"):
         fig_queries()
     if os.path.exists(f"{R}/defense_t2m_07.jsonl"):
         fig_tradeoff()
-    if os.path.exists(f"{R3}/bucket_t2m.jsonl"):
+    if os.path.exists(f"{R}/bucket_t2m_07.jsonl"):
         fig_summary()

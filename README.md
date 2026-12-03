@@ -76,7 +76,7 @@ per query. Client responses and network timing are outside this check.
 ## Quick start
 
 ```bash
-python fetch.py data                                # July 2022 and 2023 from ARCO-ERA5, 94 MB each
+python fetch_july.py data                                # July 2022 and 2023 from ARCO-ERA5, 94 MB each
 python capture.py captured --gaps 0,4000 --n 5      # writes stores/t2m_120 with SkipZFP's codec
 ```
 
@@ -141,13 +141,13 @@ number is also scored against the truth 12 days later as a null.
 | Check | Compares | Result |
 |---|---|---|
 | `plan.py` | planner against the range requests of real `query_gt` calls (`capture.py`), 20 queries at 4 merge gaps | same bytes, about 119,000 ranges |
-| `verify3.py real` | the same on the July store and both summer stores, `merge_gap_blocks=0` and 256 KB, 18 queries | same ranges; bytes and requests equal SkipZFP's `QueryResult` |
-| `verify3.py coords` | the map from byte offset to block position | every block whose values straddle T is in the read set |
-| `verify3.py bucket` | the coarse zone map (see Defenses) in a copy of the store, through SkipZFP's unchanged reader | same counts |
-| `verify3.py control` | the summer attack on shuffled block positions | F1 0.77 drops to 0.03 (null 0.02) |
+| `verify.py real` | the same on the July store and both summer stores, `merge_gap_blocks=0` and 256 KB, 18 queries | same ranges; bytes and requests equal SkipZFP's `QueryResult` |
+| `verify.py coords` | the map from byte offset to block position | every block whose values straddle T is in the read set |
+| `verify.py bucket` | the coarse zone map (see Defenses) in a copy of the store, through SkipZFP's unchanged reader | same counts |
+| `verify.py control` | the summer attack on shuffled block positions | F1 0.77 drops to 0.03 (null 0.02) |
 | `agg.py validate` | planner against real `aggregate_gt` calls, 20 queries | same 84,427 ranges |
 
-`verify3.py` and `agg.py validate` were last run with SkipZFP's code as of `9d1913b`.
+`verify.py` and `agg.py validate` were last run with SkipZFP's code as of `9d1913b`.
 Every script passes its merge gap explicitly, so SkipZFP's change of default does not
 change any result here.
 
@@ -231,10 +231,11 @@ against the boundary attack, 3 seeds.
        alt="Hottest-5% F1 against MB and requests per query for defenses with matching leak and cost records">
 </p>
 
-The archived batching rows report costs for the separate source queries. The table and
-figure leave those costs out. New `defense.py` runs use the union of each complete
-batch for both scoring and cost, and amortize bytes and requests over its source queries.
-For example, a budget of 100 queries supplies six complete batches of 16, or 96 queries.
+In `results/defense_t2m_07.jsonl` the batch rows' `mb_per_query` and `requests_per_query`
+are the costs of each query read on its own, not of the union the store sees, so the
+table and figure leave them out. `defense.py` scores and costs a batch on the union of
+its queries and divides the cost by the number of queries; a budget of 100 queries gives
+six complete batches of 16, or 96 queries.
 
 **Coarse zone map.** The writer can round every block's bounds outward to one public grid
 of B buckets (`bucket.py`). The format works with the existing SkipZFP reader. The
@@ -274,9 +275,8 @@ query and does not measure TLS packet sizes, timing, or connection reuse.
 
 `pad.py` models geometric ladders by rounding the two payload totals separately.
 The number of distinct pairs observed in each sample is descriptive. Calibration
-counts do not bound the number of outcomes on a new field or workload. The
-committed ladder results report the median absolute threshold error over 100
-queries, averaged across three seeds:
+counts do not bound the number of outcomes on a new field or workload. Median absolute
+threshold error over 100 queries, mean of three seeds:
 
 | Reads | Padding | Calibration pairs | Median error (K) | MB per query | Requests per query |
 |---|---|---|---|---|---|
@@ -290,13 +290,12 @@ queries, averaged across three seeds:
 | Summer as 544 tiles, whole objects | none | 151 | 2.21 | 60.2 | 459 |
 | | ladder ×2 | 3 | 2.63 | 67.8 | 631 |
 
-The current `constant` policy models a fixed full scan of every object, once per query.
-That determines both payload totals independently of the threshold: 23.1 MB and 11
-requests for July, and 71.3 MB and 544 requests for the summer tiles. The committed
-`results3/pad.jsonl` predates this policy. Its `constant` rows used a request-count
-floor estimated from the auxiliary field. Some target queries exceeded that floor,
-so those rows cannot demonstrate a constant request count. The recorded `rungs` and
-`bits` fields describe the old calibration sample.
+`pad.py`'s `constant` scheme reads every object once per query, so both totals are the
+same for every threshold: 23.1 MB and 11 requests for July, and 71.3 MB and 544 requests
+for the summer tiles. The `constant` rows in `results/pad.jsonl` follow a different rule:
+bytes padded to the whole array, and requests to the largest count any threshold needs on
+last year's field. Some of this year's queries need more requests, so those rows do not
+have a constant size, and the table leaves them out.
 
 ### More experiments
 
@@ -373,7 +372,7 @@ value above T.
 
 Inside the objects, merging within 256 KB leaks more with tiles than with slabs: with
 100 random thresholds the hottest-5% F1 is 0.16 (null 0.05) against 0.07 (null 0.03).
-The object-level F1 values are averages over 500 random tie-breaks (`verify3.py ties`),
+The object-level F1 values are averages over 500 random tie-breaks (`verify.py ties`),
 because many objects are read by the same number of queries.
 
 </details>
@@ -432,7 +431,7 @@ hottest row groups no better than the null (pyarrow, 2 seeds).
 |---|---|---|
 | Verify the fixed-read defense | `python fixed_read_demo.py --json` | SkipZFP, NumPy and Zarr |
 | Redraw the figures | `python figures.py` and `python maps.py` | the result files; `maps.py` also needs `data/` and `stores/` |
-| Run the checks | `VERIFY_SCRATCH=DIR python verify3.py all` | `data/`, `stores/` and pyarrow |
+| Run the checks | `VERIFY_SCRATCH=DIR python verify.py all` | `data/`, `stores/` and pyarrow |
 | Rerun an experiment | see the table below | `data/` and the stores described below |
 
 `data/` and `stores/` are large and not in the repository; the fetch scripts download
@@ -440,7 +439,7 @@ the fields from the public [ARCO-ERA5](https://github.com/google-research/arco-e
 store. Start with the Quick start to build the July store. Run the other-months and
 summer experiments before using checks that open their stores.
 
-The checked-in JSONL files are the published results. Many scripts append, so set
+`results/` holds the result files behind every number here. Many scripts append, so set
 `OUT=$(mktemp -d)` before running the commands below and use a fresh `OUT` per run.
 Use separate output paths for repeated configurations that you want to keep apart.
 
@@ -449,14 +448,14 @@ Use separate output paths for repeated configurations that you want to keep apar
 
 | Result | Command | Output |
 |---|---|---|
-| Fetch July 2022 and 2023 | `python fetch.py data` | `data/*_07.npy` |
+| Fetch July 2022 and 2023 | `python fetch_july.py data` | `data/*_07.npy` |
 | Real queries with logged ranges | `python capture.py "$OUT/captured" --gaps 0,16,250,4000 --n 5` | ranges + stats |
-| Merge gaps, number of queries, layouts | `python run_real.py "$OUT/real_t2m_07.jsonl"` | `$OUT/real_t2m_07.jsonl` |
+| Merge gaps, number of queries, layouts | `python merge_gaps.py "$OUT/merge_gaps_t2m_07.jsonl"` | `$OUT/merge_gaps_t2m_07.jsonl` |
 | Defenses | `python defense.py "$OUT/defense_t2m_07.jsonl"` | `$OUT/defense_t2m_07.jsonl` |
-| Nulls, frequency attack | `python extra.py "$OUT/extra_t2m_07.jsonl"` | `$OUT/extra_t2m_07.jsonl` |
+| Nulls, frequency attack | `python defense_attacks.py "$OUT/defense_attacks_t2m_07.jsonl"` | `$OUT/defense_attacks_t2m_07.jsonl` |
 | No auxiliary data, range queries | `python variants.py "$OUT/variants_t2m_07.jsonl"` | `$OUT/variants_t2m_07.jsonl` |
-| Other months and variables | `python fetch2.py data && sh run_general.sh "$OUT"` | `$OUT/general_*.jsonl` |
-| Fetch June to August 2022 and 2023 | `python fetch3.py data` | `data/*_t2m_jja.npy` |
+| Other months and variables | `python fetch_months.py data && sh run_other_fields.sh "$OUT"` | `$OUT/merge_gaps_{t2m_01,ws_07,tp_07}.jsonl` |
+| Fetch June to August 2022 and 2023 | `python fetch_summer.py data` | `data/*_t2m_jja.npy` |
 | Boundary attack | `python boundary.py "$OUT/boundary_t2m_07.jsonl" --gaps 0,16,250,4000,15625,object`; for `t2m_01`, `ws_07`, `tp_07`: `--var VAR --seeds 2 --gaps 0,4000,15625,object` | `$OUT/boundary_*.jsonl` |
 | Coarse zone map | `python bucket.py "$OUT/bucket_VAR.jsonl" --var VAR --seeds 3` | `$OUT/bucket_*.jsonl` |
 | Aggregate queries | `python agg.py validate && python agg.py run "$OUT/agg_t2m_07.jsonl"` | `$OUT/agg_t2m_07.jsonl` |
@@ -465,8 +464,8 @@ Use separate output paths for repeated configurations that you want to keep apar
 | Padding the sizes | `python pad.py "$OUT/pad.jsonl"` | `$OUT/pad.jsonl` |
 | Orientation without auxiliary data | `python noaux.py "$OUT/noaux.jsonl"` | `$OUT/noaux.jsonl` |
 | Many objects | `python summer.py "$OUT/summer.jsonl"` and `python summer.py "$OUT/summer_tiles.jsonl" --chunk 64,32,64` | `$OUT/summer*.jsonl` |
-| Encrypted Parquet | `python pq_leak.py WORK "$OUT/pq_t2m_07.jsonl" --seeds 3` and `python duck_leak.py WORK "$OUT/duck_t2m_07.jsonl"` | `$OUT/pq_t2m_07.jsonl`, `$OUT/duck_t2m_07.jsonl` |
-| Checks | `VERIFY_SCRATCH=DIR python verify3.py all` | printed |
+| Encrypted Parquet | `python parquet_leak.py WORK "$OUT/parquet_t2m_07.jsonl" --seeds 3` and `python parquet_duckdb.py WORK "$OUT/parquet_duckdb_t2m_07.jsonl"` | `$OUT/parquet_t2m_07.jsonl`, `$OUT/parquet_duckdb_t2m_07.jsonl` |
+| Checks | `VERIFY_SCRATCH=DIR python verify.py all` | printed |
 | Figures | `python maps.py && python figures.py` | `docs/*.png` |
 
 </details>
@@ -478,13 +477,12 @@ leak.py           what the store sees, the ordering attack, scores
 plan.py           SkipZFP's own planner and merge, without reading payloads
 capture.py        real queries through a store that logs every range request
 fixed_read_demo.py  fixed-read defense and count verification on synthetic data
-fetch*.py         ERA5 downloads from the public ARCO-ERA5 store
-run_real.py …     one script per experiment (see Reproducing)
-pq_probe.py       encrypted Parquet with a logging filesystem, used by pq_leak.py
-verify3.py        independent checks against the real system
+fetch_*.py        ERA5 downloads from the public ARCO-ERA5 store
+merge_gaps.py …   one script per experiment (see Reproducing)
+parquet_trace.py  encrypted Parquet with a logging filesystem, used by parquet_leak.py
+verify.py         independent checks against the real system
 figures.py        figures from the result files; maps.py draws the map figure
-results2/         raw results of the first experiments (jsonl)
-results3/         raw results of the later experiments (jsonl)
+results/          raw results, one jsonl per experiment and field
 docs/             figures
 ```
 

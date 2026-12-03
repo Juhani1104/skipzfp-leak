@@ -1,8 +1,8 @@
 """The Parquet experiment again with DuckDB's own reader and its own Parquet encryption.
 
-usage: python duck_leak.py WORKDIR OUT.jsonl [--n 100] [--seeds 3]
+usage: python parquet_duckdb.py WORKDIR OUT.jsonl [--n 100] [--seeds 3]
 
-pq_leak.py used pyarrow. Here DuckDB writes the same table (same two row orders,
+parquet_leak.py used pyarrow. Here DuckDB writes the same table (same two row orders,
 32,768 rows per row group) with its Parquet encryption (footer and columns
 encrypted with one key, file magic PARE), and a client with the key runs
 SELECT count(*) ... WHERE t2m > T over HTTP (httpfs), from a local server that
@@ -13,7 +13,7 @@ query reaches the server.
 DuckDB cannot print the encrypted file's metadata, so each row group's byte span
 is found by calibration: a query reading only row group i (WHERE rg = i, on an
 extra row-group column) shows its ranges. The ranges every query reads (the
-footer) are left out. Attack and scores are those of pq_leak.py.
+footer) are left out. Attack and scores are those of parquet_leak.py.
 """
 
 import argparse
@@ -30,7 +30,7 @@ import pyarrow as pa
 from scipy import stats
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pq_leak import RG, rows_in_order  # noqa: E402
+from parquet_leak import RG, rows_in_order  # noqa: E402
 from variants import top_f1  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))

@@ -1,6 +1,6 @@
-"""Fetch more ERA5 months over the same 128x256 European region as fetch.py.
+"""Fetch more ERA5 months over the same 128x256 European region as fetch_july.py.
 
-usage: python fetch2.py DATA_DIR
+usage: python fetch_months.py DATA_DIR
 
 Writes, for the target year 2023 and the auxiliary year 2022:
   t2m_01   2 m temperature, January (winter)

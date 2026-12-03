@@ -1,6 +1,6 @@
 """Feasibility probe: does an encrypted Parquet file still show which row groups a query reads?
 
-usage: python pq_probe.py WORKDIR
+usage: python parquet_trace.py WORKDIR
 
 Writes one month of temperature as Parquet with modular encryption (footer and
 column encrypted, AES-GCM, an in-memory KMS for the test), then runs threshold

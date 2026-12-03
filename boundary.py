@@ -27,7 +27,7 @@ import numpy as np
 from scipy import ndimage
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from extra import null_scores  # noqa: E402
+from defense_attacks import null_scores  # noqa: E402
 from leak import Field, attack, observe, orient, scores, seriate  # noqa: E402
 from plan import Planner  # noqa: E402
 
@@ -88,7 +88,7 @@ def main() -> None:
         for seed in range(args.seeds):
             t0 = time.time()
             rng = np.random.default_rng(seed)
-            T = np.quantile(a, rng.uniform(args.qlo, args.qhi, args.n))  # same thresholds as run_real.py
+            T = np.quantile(a, rng.uniform(args.qlo, args.qhi, args.n))  # same thresholds as merge_gaps.py
             R = np.zeros((len(T), *f.truth.shape), bool)
             idx, nbytes, nreq = [], [], []
             for i, t in enumerate(T):

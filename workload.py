@@ -2,7 +2,7 @@
 
 usage: python workload.py OUT.jsonl [--var t2m]
 
-The earlier experiments drew 100 random thresholds. A real heat-monitoring client
+merge_gaps.py draws 100 random thresholds. A real heat-monitoring client
 more likely asks the same alert levels every time, and those levels are often
 public. Workloads (July 2 m temperature):
 
@@ -18,7 +18,7 @@ known, the attacker reads them directly:
   holds T, so for the highest level T_top the read set itself says where the
   alert fires. Scored as F1 against the blocks whose true max exceeds T_top, and,
   for whole-object reads, the objects (64 h periods) whose true max exceeds T_top.
-- hottest 5%: leak.attack with the known thresholds, as in the earlier runs.
+- hottest 5%: leak.attack with the known thresholds, as in merge_gaps.py.
 """
 
 import argparse
@@ -30,7 +30,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from boundary import object_reads  # noqa: E402
-from extra import null_scores  # noqa: E402
+from defense_attacks import null_scores  # noqa: E402
 from leak import BLOCK, Field, attack, observe, scores  # noqa: E402
 from plan import Planner  # noqa: E402
 
